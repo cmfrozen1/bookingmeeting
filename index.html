@@ -1975,8 +1975,17 @@
                             <option value="online">ประชุมออนไลน์ (Online)</option>
                         </select>
 
-                        <input type="url" id="booking-meeting-link" placeholder="ลิงค์ประชุม (Zoom, Teams, etc.)"
-                            class="input-field hidden" pattern="https?://.*">
+                        <div id="online-meeting-details" class="hidden">
+                            <input type="url" id="booking-meeting-link"
+                                placeholder="ลิงค์ประชุม (Zoom, Teams, etc.) (ไม่บังคับ)" class="input-field"
+                                pattern="https?://.*">
+                            <div class="grid grid-cols-2 gap-2">
+                                <input type="text" id="booking-zoom-id" placeholder="Zoom ID (ไม่บังคับ)"
+                                    class="input-field" maxlength="50">
+                                <input type="text" id="booking-zoom-code" placeholder="Zoom Code / Passcode (ไม่บังคับ)"
+                                    class="input-field" maxlength="50">
+                            </div>
+                        </div>
 
                         <div id="equipment-onsite-section" class="flex flex-col gap-2 mb-3 px-2">
                             <span class="text-sm text-gray-400 block">อุปกรณ์เพิ่มเติม</span>
@@ -2420,6 +2429,16 @@
                 button.disabled = false;
                 button.classList.remove('loading');
             }
+        }
+
+        function escapeHtml(value) {
+            if (value === null || value === undefined) return '';
+            return String(value)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
         }
 
         function formatDateThai(dateStr) {
@@ -3013,6 +3032,8 @@
                 attendees,
                 description,
                 meetingLink,
+                zoomId,
+                zoomCode,
                 action,
                 approvedBy,
                 approvedAt,
@@ -3309,6 +3330,28 @@
                 });
             }
 
+            if (zoomId || zoomCode) {
+                const zoomContents = [
+                    { type: 'text', text: '📹 ข้อมูล Zoom:', size: 'sm', weight: 'bold', color: '#1d4ed8' }
+                ];
+                if (zoomId) {
+                    zoomContents.push({ type: 'text', text: `Zoom ID: ${zoomId}`, size: 'sm', color: '#1e3a8a', wrap: true });
+                }
+                if (zoomCode) {
+                    zoomContents.push({ type: 'text', text: `Zoom Code: ${zoomCode}`, size: 'sm', color: '#1e3a8a', wrap: true });
+                }
+                flexMessage.contents.body.contents.push({
+                    type: 'box',
+                    layout: 'vertical',
+                    spacing: 'xs',
+                    margin: 'md',
+                    backgroundColor: '#eff6ff',
+                    paddingAll: '12px',
+                    cornerRadius: '8px',
+                    contents: zoomContents
+                });
+            }
+
             if (description) {
                 flexMessage.contents.body.contents.push({
                     type: 'box',
@@ -3337,10 +3380,10 @@
                 });
             }
 
-            if (meetingLink) {
+            if (meetingLink && /^https?:\/\//i.test(meetingLink.trim())) {
                 flexMessage.contents.footer.contents.push({
                     type: 'button',
-                    action: { type: 'uri', label: '🔗 เข้าร่วมประชุม', uri: meetingLink },
+                    action: { type: 'uri', label: '🔗 เข้าร่วมประชุม', uri: meetingLink.trim() },
                     style: 'primary',
                     color: '#06c755',
                     margin: 'sm'
@@ -4392,6 +4435,8 @@
             document.getElementById('booking-title').value = '';
             document.getElementById('booking-description').value = '';
             document.getElementById('booking-meeting-link').value = '';
+            if (document.getElementById('booking-zoom-id')) document.getElementById('booking-zoom-id').value = '';
+            if (document.getElementById('booking-zoom-code')) document.getElementById('booking-zoom-code').value = '';
             document.getElementById('booking-format').value = 'onsite';
             document.getElementById('booking-use-computer').checked = false;
             if (document.getElementById('booking-no-computer')) document.getElementById('booking-no-computer').checked = true;
@@ -4575,6 +4620,8 @@
                         attendees: booking.attendees,
                         description: booking.description,
                         meetingLink: booking.meetingLink,
+                        zoomId: booking.zoomId,
+                        zoomCode: booking.zoomCode,
                         approvedBy: state.user.displayName,
                         approvedAt: new Date().toISOString(),
                         action: 'approved'
@@ -4637,6 +4684,8 @@
                             attendees: booking.attendees,
                             description: booking.description,
                             meetingLink: booking.meetingLink,
+                            zoomId: booking.zoomId,
+                            zoomCode: booking.zoomCode,
                             cancelledBy: state.user.displayName + ' (ผู้ดูแลระบบ)',
                             reason: 'ผู้ดูแลระบบยกเลิกการจอง',
                             action: 'admin_cancelled'
@@ -4685,19 +4734,26 @@
 
         window.toggleZoomLink = function () {
             const format = document.getElementById('booking-format').value;
+            const onlineDetails = document.getElementById('online-meeting-details');
             const linkInput = document.getElementById('booking-meeting-link');
+            const zoomIdInput = document.getElementById('booking-zoom-id');
+            const zoomCodeInput = document.getElementById('booking-zoom-code');
             const onsiteSection = document.getElementById('equipment-onsite-section');
             const onlineSection = document.getElementById('equipment-online-section');
 
             if (format === 'online') {
-                linkInput.classList.remove('hidden');
-                linkInput.required = true;
+                if (onlineDetails) onlineDetails.classList.remove('hidden');
+                if (linkInput) linkInput.required = false;
                 if (onsiteSection) onsiteSection.classList.add('hidden');
                 if (onlineSection) onlineSection.classList.remove('hidden');
             } else {
-                linkInput.classList.add('hidden');
-                linkInput.required = false;
-                linkInput.value = '';
+                if (onlineDetails) onlineDetails.classList.add('hidden');
+                if (linkInput) {
+                    linkInput.required = false;
+                    linkInput.value = '';
+                }
+                if (zoomIdInput) zoomIdInput.value = '';
+                if (zoomCodeInput) zoomCodeInput.value = '';
                 if (onsiteSection) onsiteSection.classList.remove('hidden');
                 if (onlineSection) onlineSection.classList.add('hidden');
             }
@@ -4780,7 +4836,9 @@
                     roomId,
                     title: document.getElementById('booking-title').value,
                     description: desc,
-                    meetingLink: document.getElementById('booking-meeting-link').value,
+                    meetingLink: document.getElementById('booking-meeting-link').value.trim(),
+                    zoomId: document.getElementById('booking-zoom-id')?.value.trim() || '',
+                    zoomCode: document.getElementById('booking-zoom-code')?.value.trim() || '',
                     startTime: startDateTime.toISOString(),
                     endTime: endDateTime.toISOString(),
                     attendees: attendees,
@@ -4940,6 +4998,8 @@
                             attendees: booking.attendees,
                             description: booking.description,
                             meetingLink: booking.meetingLink,
+                            zoomId: booking.zoomId,
+                            zoomCode: booking.zoomCode,
                             rejectedBy: state.user.displayName,
                             reason: result.value,
                             action: 'rejected'
@@ -5095,7 +5155,7 @@
                     ${b.approvedByName ? `<p class="text-xs text-green-500 mb-2">✅ อนุมัติโดย: ${b.approvedByName}</p>` : ''}
                     <div class="flex justify-between items-center text-xs">
                         <span class="text-gray-500"><i class="fas fa-users mr-1"></i> ${b.attendees || 0} คน</span>
-                        ${b.meetingLink ? '<span class="text-blue-500"><i class="fas fa-video mr-1"></i> มีลิงค์</span>' : ''}
+                        ${b.meetingLink ? '<span class="text-blue-500"><i class="fas fa-video mr-1"></i> มีลิงค์</span>' : (b.zoomId || b.zoomCode ? '<span class="text-blue-400"><i class="fas fa-video mr-1"></i> Zoom</span>' : '')}
                         ${(b.status === 'confirmed' || b.status === 'pending') && !isPastBooking ? `
                             <button class="text-red-500" onclick="cancelBooking('${b.bookingId}'); event.stopPropagation();">
                                 <i class="fas fa-times mr-1"></i>ยกเลิก
@@ -5201,7 +5261,15 @@
                     ${b.meetingLink ? `
                         <div class="mb-4">
                             <p class="text-sm text-gray-400 mb-1">ลิงค์ประชุม</p>
-                            <a href="${b.meetingLink}" target="_blank" class="text-[#06c755] underline break-all">${b.meetingLink}</a>
+                            <a href="${escapeHtml(b.meetingLink)}" target="_blank" class="text-[#06c755] underline break-all">${escapeHtml(b.meetingLink)}</a>
+                        </div>
+                    ` : ''}
+
+                    ${(b.zoomId || b.zoomCode) ? `
+                        <div class="mb-4 p-3 bg-blue-900/20 border border-blue-500/30 rounded-lg">
+                            <p class="text-sm text-blue-400 font-medium mb-1"><i class="fas fa-video mr-1"></i> ข้อมูล Zoom</p>
+                            ${b.zoomId ? `<p class="text-sm"><span class="text-gray-400">Zoom ID:</span> <span class="font-mono select-all">${escapeHtml(b.zoomId)}</span></p>` : ''}
+                            ${b.zoomCode ? `<p class="text-sm mt-1"><span class="text-gray-400">Zoom Code:</span> <span class="font-mono select-all">${escapeHtml(b.zoomCode)}</span></p>` : ''}
                         </div>
                     ` : ''}
                     
@@ -5338,6 +5406,8 @@
                         attendees: booking.attendees,
                         description: booking.description,
                         meetingLink: booking.meetingLink,
+                        zoomId: booking.zoomId,
+                        zoomCode: booking.zoomCode,
                         cancelledBy: state.user.displayName,
                         action: 'cancelled'
                     });
