@@ -2550,7 +2550,8 @@
 
                 Object.keys(data).forEach(key => {
                     if (data[key] !== undefined && data[key] !== null) {
-                        formData.append(key, data[key]);
+                        const val = data[key];
+                        formData.append(key, typeof val === 'object' ? JSON.stringify(val) : String(val));
                     }
                 });
 
@@ -2562,8 +2563,9 @@
 
                 clearTimeout(timeoutId);
 
-                const text = await res.text();
-                return JSON.parse(text);
+                const rawText = await res.text();
+                const cleanText = rawText.startsWith('{}&&') ? rawText.slice(4) : rawText;
+                return JSON.parse(cleanText);
             } catch (error) {
                 console.error('API Error:', error);
 
@@ -4481,6 +4483,21 @@
             document.getElementById('booking-create-modal').classList.remove('active');
         };
 
+        function getMultiDayDates(startDate, endDate) {
+            const dates = [];
+            if (!startDate || !endDate) return dates;
+            const current = new Date(`${startDate}T00:00:00`);
+            const last = new Date(`${endDate}T00:00:00`);
+            if (isNaN(current.getTime()) || isNaN(last.getTime()) || current > last) {
+                return dates;
+            }
+            while (current <= last) {
+                dates.push(formatDateForInput(current));
+                current.setDate(current.getDate() + 1);
+            }
+            return dates;
+        }
+
         async function checkAvailability() {
             const roomId = document.getElementById('booking-room').value;
             const startDate = $.bookingDate?.value;
@@ -4509,8 +4526,8 @@
             const startDateTime = new Date(`${startDate}T${start}:00`);
             const endDateTime = new Date(`${endDate}T${end}:00`);
 
-            if (startDateTime >= endDateTime) {
-                $.availabilityStatus.innerHTML = '<span class="text-red-500">⚠️ เวลาสิ้นสุดต้องมากกว่าเวลาเริ่ม</span>';
+            if (isNaN(startDateTime.getTime()) || isNaN(endDateTime.getTime())) {
+                $.availabilityStatus.innerHTML = '<span class="text-red-500">⚠️ รูปแบบวันที่หรือเวลาไม่ถูกต้อง</span>';
                 $.availabilityStatus.classList.remove('hidden');
                 $.saveBookingBtn.disabled = true;
                 return;
@@ -4518,6 +4535,23 @@
 
             if (startDate > endDate) {
                 $.availabilityStatus.innerHTML = '<span class="text-red-500">⚠️ วันที่สิ้นสุดต้องไม่ก่อนวันที่เริ่ม</span>';
+                $.availabilityStatus.classList.remove('hidden');
+                $.saveBookingBtn.disabled = true;
+                return;
+            }
+
+            const multiDayDates = getMultiDayDates(startDate, endDate);
+            const isMultiDay = multiDayDates.length > 1;
+
+            if (isMultiDay && start >= end) {
+                $.availabilityStatus.innerHTML = '<span class="text-red-500">⚠️ เวลาสิ้นสุดต้องมากกว่าเวลาเริ่ม</span>';
+                $.availabilityStatus.classList.remove('hidden');
+                $.saveBookingBtn.disabled = true;
+                return;
+            }
+
+            if (!isMultiDay && startDateTime >= endDateTime) {
+                $.availabilityStatus.innerHTML = '<span class="text-red-500">⚠️ เวลาสิ้นสุดต้องมากกว่าเวลาเริ่ม</span>';
                 $.availabilityStatus.classList.remove('hidden');
                 $.saveBookingBtn.disabled = true;
                 return;
@@ -4541,10 +4575,8 @@
                 return;
             }
 
-            const durationHours = (endDateTime - startDateTime) / (1000 * 60 * 60);
-            // Allow bookings up to 168 hours (7 days)
-            if (durationHours > 168) {
-                $.availabilityStatus.innerHTML = '<span class="text-red-500">⚠️ จองได้ครั้งละไม่เกิน 7 วัน (168 ชั่วโมง)</span>';
+            if (multiDayDates.length > 7) {
+                $.availabilityStatus.innerHTML = '<span class="text-red-500">⚠️ จองได้สูงสุด 7 วันต่อเนื่อง</span>';
                 $.availabilityStatus.classList.remove('hidden');
                 $.saveBookingBtn.disabled = true;
                 return;
@@ -4566,17 +4598,23 @@
                     roomId,
                     startTime: startDateTime.toISOString(),
                     endTime: endDateTime.toISOString(),
-                    bookingId: editBookingId || undefined
+                    bookingId: editBookingId || undefined,
+                    isMultiDay: isMultiDay,
+                    multiDayDates: isMultiDay ? multiDayDates : []
                 });
 
                 if (result.success) {
                     if (result.data.available) {
-                        $.availabilityStatus.innerHTML = `<span class="text-green-500">✅ ห้อง "${roomName}" ว่างในช่วงเวลาที่เลือก</span>`;
+                        const dayText = isMultiDay ? ` (${multiDayDates.length} วันต่อเนื่อง)` : '';
+                        $.availabilityStatus.innerHTML = `<span class="text-green-500">✅ ห้อง "${roomName}" ว่างในช่วงเวลาที่เลือก${dayText}</span>`;
                         $.availabilityStatus.classList.remove('hidden');
                         $.saveBookingBtn.disabled = false;
                     } else {
                         let message = `❌ ห้อง "${roomName}" ไม่ว่างในช่วงเวลาที่เลือก`;
-                        if (result.data.conflictingBookings && result.data.conflictingBookings.length > 0) {
+                        if (result.data.conflictingByDate && Object.keys(result.data.conflictingByDate).length > 0) {
+                            const conflictDates = Object.keys(result.data.conflictingByDate).join(', ');
+                            message = `❌ ห้อง "${roomName}" มีการจองแล้วในวันที่: ${conflictDates}`;
+                        } else if (result.data.conflictingBookings && result.data.conflictingBookings.length > 0) {
                             const times = result.data.conflictingBookings.map(c =>
                                 `${formatTime(c.startTime)}-${formatTime(c.endTime)}`
                             ).join(', ');
@@ -4587,7 +4625,7 @@
                         $.saveBookingBtn.disabled = true;
                     }
                 } else {
-                    $.availabilityStatus.innerHTML = '<span class="text-red-500">❌ ไม่สามารถตรวจสอบห้องว่างได้ กรุณาลองใหม่อีกครั้ง</span>';
+                    $.availabilityStatus.innerHTML = `<span class="text-red-500">❌ ${escapeHtml(result.message || 'ไม่สามารถตรวจสอบห้องว่างได้ กรุณาลองใหม่อีกครั้ง')}</span>`;
                     $.availabilityStatus.classList.remove('hidden');
                     $.saveBookingBtn.disabled = true;
                 }
@@ -4785,8 +4823,29 @@
                 const startDateTime = new Date(`${startDate}T${start}:00`);
                 const endDateTime = new Date(`${endDate}T${end}:00`);
 
+                if (isNaN(startDateTime.getTime()) || isNaN(endDateTime.getTime())) {
+                    showToast('รูปแบบวันที่หรือเวลาไม่ถูกต้อง', 'error');
+                    setButtonLoading(btn, false);
+                    return;
+                }
+
                 if (startDate > endDate) {
                     showToast('วันที่สิ้นสุดต้องไม่ก่อนวันที่เริ่ม', 'error');
+                    setButtonLoading(btn, false);
+                    return;
+                }
+
+                const multiDayDates = getMultiDayDates(startDate, endDate);
+                const isMultiDayBooking = multiDayDates.length > 1;
+
+                if (multiDayDates.length > 7) {
+                    showToast('จองได้สูงสุด 7 วันต่อเนื่อง', 'error');
+                    setButtonLoading(btn, false);
+                    return;
+                }
+
+                if ((isMultiDayBooking && start >= end) || (!isMultiDayBooking && startDateTime >= endDateTime)) {
+                    showToast('เวลาสิ้นสุดต้องมากกว่าเวลาเริ่ม', 'error');
                     setButtonLoading(btn, false);
                     return;
                 }
@@ -4804,11 +4863,13 @@
                     roomId,
                     startTime: startDateTime.toISOString(),
                     endTime: endDateTime.toISOString(),
-                    bookingId: id || undefined
+                    bookingId: id || undefined,
+                    isMultiDay: isMultiDayBooking,
+                    multiDayDates: isMultiDayBooking ? multiDayDates : []
                 });
 
                 if (!checkResult.success || !checkResult.data.available) {
-                    showToast(`ห้อง "${roomName}" ไม่ว่างในช่วงเวลาที่เลือก`, 'error');
+                    showToast(checkResult.message || `ห้อง "${roomName}" ไม่ว่างในช่วงเวลาที่เลือก`, 'error');
                     setButtonLoading(btn, false);
                     await checkAvailability();
                     return;
@@ -4846,16 +4907,9 @@
                     lineUserId: state.user.lineUserId
                 };
 
-                const isMultiDayBooking = startDate !== endDate;
                 if (isMultiDayBooking) {
                     data.isMultiDay = true;
-                    const datesArr = [];
-                    let d = new Date(startDateTime);
-                    while (d <= endDateTime) {
-                        datesArr.push(formatDateForInput(d));
-                        d.setDate(d.getDate() + 1);
-                    }
-                    data.multiDayDates = JSON.stringify(datesArr);
+                    data.multiDayDates = JSON.stringify(multiDayDates);
                 } else {
                     data.isMultiDay = false;
                 }
