@@ -990,6 +990,141 @@
             background: #ef4444;
         }
 
+        /* Live In-Use Indicator on Calendar */
+        .calendar-day.in-use-now {
+            animation: calendarDayPulse 2s ease-in-out infinite;
+        }
+
+        .calendar-live-dot {
+            position: absolute;
+            top: 5px;
+            right: 5px;
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #ef4444;
+            border: 1.5px solid #ffffff;
+            box-shadow: 0 0 6px rgba(239, 68, 68, 0.9);
+            z-index: 3;
+            pointer-events: none;
+        }
+
+        .calendar-live-dot::before {
+            content: '';
+            position: absolute;
+            inset: -4px;
+            border-radius: 50%;
+            background: rgba(239, 68, 68, 0.75);
+            animation: calendarLivePing 1.4s cubic-bezier(0, 0, 0.2, 1) infinite;
+        }
+
+        .calendar-legend {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: center;
+            gap: 12px;
+            margin-top: 14px;
+            padding-top: 12px;
+            border-top: 1px solid var(--border);
+            font-size: 11px;
+            color: var(--text-secondary);
+        }
+
+        .calendar-legend-item {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .legend-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            display: inline-block;
+            position: relative;
+        }
+
+        .legend-dot.confirmed {
+            background: #06c755;
+        }
+
+        .legend-dot.pending {
+            background: #f59e0b;
+        }
+
+        .legend-dot.cancelled {
+            background: #ef4444;
+        }
+
+        .legend-dot.live {
+            background: #ef4444;
+            border: 1.5px solid #ffffff;
+            box-shadow: 0 0 6px rgba(239, 68, 68, 0.9);
+        }
+
+        .legend-dot.live::before {
+            content: '';
+            position: absolute;
+            inset: -4px;
+            border-radius: 50%;
+            background: rgba(239, 68, 68, 0.75);
+            animation: calendarLivePing 1.4s cubic-bezier(0, 0, 0.2, 1) infinite;
+        }
+
+        .live-usage-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 2px 8px;
+            border-radius: 9999px;
+            font-size: 11px;
+            font-weight: 600;
+            background: rgba(239, 68, 68, 0.16);
+            color: #fca5a5;
+            border: 1px solid rgba(239, 68, 68, 0.45);
+        }
+
+        .live-usage-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: #ef4444;
+            position: relative;
+            display: inline-block;
+        }
+
+        .live-usage-dot::before {
+            content: '';
+            position: absolute;
+            inset: -3px;
+            border-radius: 50%;
+            background: rgba(239, 68, 68, 0.75);
+            animation: calendarLivePing 1.4s cubic-bezier(0, 0, 0.2, 1) infinite;
+        }
+
+        @keyframes calendarLivePing {
+            0% {
+                transform: scale(0.7);
+                opacity: 0.9;
+            }
+
+            75%, 100% {
+                transform: scale(2.1);
+                opacity: 0;
+            }
+        }
+
+        @keyframes calendarDayPulse {
+            0%, 100% {
+                box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.45);
+            }
+
+            50% {
+                box-shadow: 0 0 12px 2px rgba(239, 68, 68, 0.35);
+            }
+        }
+
         /* Multi-day Connecting Bar Styles */
         .multi-day-bar {
             position: absolute;
@@ -1633,6 +1768,13 @@
                 </div>
 
                 <div class="calendar-days" id="calendar-days"></div>
+
+                <div class="calendar-legend" aria-label="คำอธิบายสถานะปฏิทิน">
+                    <span class="calendar-legend-item"><span class="legend-dot confirmed"></span>อนุมัติแล้ว</span>
+                    <span class="calendar-legend-item"><span class="legend-dot pending"></span>รออนุมัติ</span>
+                    <span class="calendar-legend-item"><span class="legend-dot cancelled"></span>ยกเลิก</span>
+                    <span class="calendar-legend-item"><span class="legend-dot live"></span>กำลังใช้งานอยู่</span>
+                </div>
 
                 <div id="selected-date-bookings" class="date-bookings-list hidden">
                     <div class="date-bookings-header">
@@ -3556,6 +3698,8 @@
                 month: 'long',
                 year: 'numeric'
             });
+            const now = new Date();
+            const isTodayDate = dateStr === formatDateForInput(now);
 
             if (titleEl) titleEl.textContent = `รายการจองวันที่ ${dateThai}`;
 
@@ -3572,11 +3716,16 @@
                 else if (b.status === 'rejected') { statusClass = 'text-red-500'; statusText = 'ปฏิเสธ'; }
                 else if (b.status === 'auto_cancelled') { statusClass = 'text-red-500'; statusText = 'ระบบยกเลิกอัตโนมัติ'; }
 
-                const isPastBooking = new Date(b.endTime) < new Date();
+                const isInUseNow = isTodayDate && isBookingInUseNow(b, now);
+                const isPastBooking = !isInUseNow && new Date(b.endTime) < now;
+                const cardBorderClass = isInUseNow ? 'border-red-500/60' : 'border-[#2a2e36]';
 
                 html += `
-                    <div class="p-3 bg-[#1a1d24] border border-[#2a2e36] rounded-lg cursor-pointer hover:border-[#06c755] transition" onclick="showBookingDetail('${b.bookingId}')">
-                        <div class="font-semibold text-[#06c755]">${b.title || 'ไม่มีหัวข้อ'}</div>
+                    <div class="p-3 bg-[#1a1d24] border ${cardBorderClass} rounded-lg cursor-pointer hover:border-[#06c755] transition" onclick="showBookingDetail('${b.bookingId}')">
+                        <div class="flex items-start justify-between gap-2">
+                            <div class="font-semibold text-[#06c755]">${b.title || 'ไม่มีหัวข้อ'}</div>
+                            ${isInUseNow ? '<span class="live-usage-badge flex-shrink-0"><span class="live-usage-dot"></span>กำลังใช้งานอยู่</span>' : ''}
+                        </div>
                         <div class="text-sm text-gray-300 mt-1">ห้อง: ${b.roomName || '–'} | ผู้จอง: ${b.userName || '–'}</div>
                         <div class="text-xs text-gray-400 mt-1">เวลา: ${formatTime(b.startTime)} - ${formatTime(b.endTime)}</div>
                         <div class="text-xs mt-1">สถานะ: <span class="${statusClass}">${statusText}</span></div>
@@ -3601,9 +3750,61 @@
             modal.classList.add('active');
         }
 
+        let lastCalendarLiveSignature = '';
+
+        function isBookingInUseNow(booking, now = new Date()) {
+            if (!booking || booking.status !== 'confirmed') return false;
+
+            const startTime = new Date(booking.originalStartDate || booking.startTime);
+            const endTime = new Date(booking.originalEndDate || booking.endTime);
+            if (isNaN(startTime.getTime()) || isNaN(endTime.getTime())) return false;
+
+            const todayStr = formatDateForInput(now);
+            const startDateStr = formatDateForInput(startTime);
+            const endDateStr = formatDateForInput(endTime);
+
+            const isMultiDay = Boolean(
+                booking.isMultiDay ||
+                booking.isPartOfMultiDay ||
+                (Array.isArray(booking.multiDayDates) && booking.multiDayDates.length > 1) ||
+                startDateStr !== endDateStr
+            );
+
+            if (isMultiDay) {
+                if (Array.isArray(booking.multiDayDates) && booking.multiDayDates.length > 0) {
+                    if (!booking.multiDayDates.includes(todayStr)) return false;
+                } else if (todayStr < startDateStr || todayStr > endDateStr) {
+                    return false;
+                }
+
+                const nowSeconds = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+                const startSeconds = startTime.getHours() * 3600 + startTime.getMinutes() * 60 + startTime.getSeconds();
+                const endSeconds = endTime.getHours() * 3600 + endTime.getMinutes() * 60 + endTime.getSeconds();
+
+                if (endSeconds > startSeconds) {
+                    return nowSeconds >= startSeconds && nowSeconds < endSeconds;
+                }
+                return now >= startTime && now < endTime;
+            }
+
+            return now >= startTime && now < endTime;
+        }
+
+        function getCalendarLiveSignature(now = new Date()) {
+            const todayStr = formatDateForInput(now);
+            const todayBookings = state.dateBookings[todayStr] || [];
+            const activeIds = todayBookings
+                .filter(b => isBookingInUseNow(b, now))
+                .map(b => b.bookingId || b.startTime)
+                .sort()
+                .join(',');
+            return `${todayStr}|${activeIds}`;
+        }
+
         function renderCalendar() {
             const year = state.currentMonth.getFullYear();
             const month = state.currentMonth.getMonth();
+            const now = new Date();
 
             $.currentMonth.textContent = formatMonthThai(state.currentMonth);
 
@@ -3624,9 +3825,9 @@
                 const bookings = state.dateBookings[dateStr] || [];
                 const hasBooking = bookings.length > 0;
                 const hasMultiDayBooking = bookings.some(b => b.isPartOfMultiDay);
-                const isToday = isSameDay(date, new Date());
+                const isToday = isSameDay(date, now);
 
-                html += renderCalendarDay(day, true, hasBooking, isToday, dateStr, bookings.length, false, hasMultiDayBooking, bookings);
+                html += renderCalendarDay(day, true, hasBooking, isToday, dateStr, bookings.length, false, hasMultiDayBooking, bookings, now);
             }
 
             for (let day = 1; day <= totalDays; day++) {
@@ -3635,10 +3836,10 @@
                 const bookings = state.dateBookings[dateStr] || [];
                 const hasBooking = bookings.length > 0;
                 const hasMultiDayBooking = bookings.some(b => b.isPartOfMultiDay);
-                const isToday = isSameDay(date, new Date());
+                const isToday = isSameDay(date, now);
                 const isSelected = isSameDay(date, state.selectedDate);
 
-                html += renderCalendarDay(day, false, hasBooking, isToday, dateStr, bookings.length, isSelected, hasMultiDayBooking, bookings);
+                html += renderCalendarDay(day, false, hasBooking, isToday, dateStr, bookings.length, isSelected, hasMultiDayBooking, bookings, now);
             }
 
             const totalCells = 42;
@@ -3649,14 +3850,16 @@
                 const bookings = state.dateBookings[dateStr] || [];
                 const hasBooking = bookings.length > 0;
                 const hasMultiDayBooking = bookings.some(b => b.isPartOfMultiDay);
+                const isToday = isSameDay(date, now);
 
-                html += renderCalendarDay(day, true, hasBooking, false, dateStr, bookings.length, false, hasMultiDayBooking, bookings);
+                html += renderCalendarDay(day, true, hasBooking, isToday, dateStr, bookings.length, false, hasMultiDayBooking, bookings, now);
             }
 
             $.calendarDays.innerHTML = html;
+            lastCalendarLiveSignature = getCalendarLiveSignature(now);
         }
 
-        function renderCalendarDay(day, isOtherMonth, hasBooking, isToday, dateStr, bookingCount = 0, isSelected = false, hasMultiDayBooking = false, bookings = []) {
+        function renderCalendarDay(day, isOtherMonth, hasBooking, isToday, dateStr, bookingCount = 0, isSelected = false, hasMultiDayBooking = false, bookings = [], now = new Date()) {
             let classes = 'calendar-day';
             if (isOtherMonth) classes += ' other-month';
             if (isToday) classes += ' today';
@@ -3665,10 +3868,14 @@
             let dataAttr = '';
             let clickHandler = `openBookingForCalendarDate('${dateStr}')`;
             let barInfo = null;
+            const isInUseNow = isToday && bookings.some(b => isBookingInUseNow(b, now));
             if (hasBooking) {
                 classes += ' has-booking';
                 if (bookingCount > 1 || hasMultiDayBooking) {
                     classes += ' multiple';
+                }
+                if (isInUseNow) {
+                    classes += ' in-use-now';
                 }
                 // Status classes
                 let statusClass = '';
@@ -3679,7 +3886,10 @@
                 // Determine multi-day bar info
                 barInfo = getMultiDayBarInfo(dateStr);
                 // Tooltip
-                const tooltipLines = bookings.map(b => `ID: ${b.bookingId || '–'} (${b.status})`);
+                const tooltipLines = bookings.map(b => {
+                    const liveSuffix = isToday && isBookingInUseNow(b, now) ? ' [กำลังใช้งานอยู่]' : '';
+                    return `ID: ${b.bookingId || '–'} (${b.status})${liveSuffix}`;
+                });
                 titleAttr = `title="${tooltipLines.join(' | ')}"`;
                 const safeJson = JSON.stringify(bookings).replace(/"/g, '&quot;');
                 dataAttr = `data-bookings='${safeJson}'`;
@@ -3687,6 +3897,7 @@
             }
             return `
                 <div class="${classes}" onclick="${clickHandler}" ${titleAttr} ${dataAttr}>
+                    ${isInUseNow ? '<span class="calendar-live-dot" title="กำลังใช้งานห้องประชุมอยู่"></span>' : ''}
                     ${day}
                     ${hasBooking ? '<span class="status-indicator"></span>' : ''}
                     ${barInfo ? `<span class="multi-day-bar bar-${barInfo.type} status-${barInfo.status}"></span>` : ''}
@@ -3879,12 +4090,16 @@
                     };
                 }));
 
+                const now = new Date();
+                const isTodayDate = dateStr === formatDateForInput(now);
                 $.selectedDateBookingsList.innerHTML = processedBookings.map(b => {
+                    const isInUseNow = isTodayDate && isBookingInUseNow(b, now);
                     return `
                         <div class="date-booking-item ${b.statusClass}" onclick="showBookingDetail('${b.bookingId}')">
                             <div class="date-booking-time">
                                 <i class="far fa-clock mr-1"></i> ${formatTime(b.startTime)} - ${formatTime(b.endTime)}
                                 ${b.isMultiDay ? '<span class="ml-2 text-yellow-500">📅 ข้ามวัน</span>' : ''}
+                                ${isInUseNow ? '<span class="live-usage-badge ml-2"><span class="live-usage-dot"></span>กำลังใช้งานอยู่</span>' : ''}
                             </div>
                             <div class="date-booking-title">${b.title}</div>
                             <div class="date-booking-room">${b.roomName} | โดย: ${b.userName}</div>
@@ -5270,9 +5485,11 @@
                     cancelledByName = await getUserNameFromCache(cancelledByName);
                 }
 
+                const isInUseNow = isBookingInUseNow(b);
                 document.getElementById('booking-modal-body').innerHTML = `
-                    <div class="mb-4">
+                    <div class="mb-4 flex items-center gap-2 flex-wrap">
                         <span class="badge ${statusClass}">${statusText}</span>
+                        ${isInUseNow ? '<span class="live-usage-badge"><span class="live-usage-dot"></span>กำลังใช้งานอยู่</span>' : ''}
                     </div>
                     
                     <div class="mb-4">
@@ -6280,6 +6497,15 @@
         const todayForInput = formatDateForInput(new Date());
         if ($.bookingDate) $.bookingDate.min = todayForInput;
         if ($.bookingEndDate) $.bookingEndDate.min = todayForInput;
+
+        // อัปเดตสถานะกำลังใช้งานบนปฏิทินอัตโนมัติเมื่อเวลาเปลี่ยน
+        setInterval(() => {
+            if (!state.initialized) return;
+            const currentSignature = getCalendarLiveSignature(new Date());
+            if (currentSignature !== lastCalendarLiveSignature) {
+                renderCalendar();
+            }
+        }, 30000);
 
         // ========== INIT ==========
         if (document.readyState === 'loading') {
