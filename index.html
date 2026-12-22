@@ -3629,6 +3629,53 @@
             }
         };
 
+        function parseBooleanFlag(value) {
+            return value === true || value === 'true';
+        }
+
+        function normalizeMultiDayDates(value) {
+            let items = [];
+            if (Array.isArray(value)) {
+                items = value;
+            } else if (typeof value === 'string') {
+                const trimmed = value.trim();
+                if (trimmed.startsWith('[')) {
+                    try {
+                        const parsed = JSON.parse(trimmed);
+                        if (Array.isArray(parsed)) items = parsed;
+                    } catch (e) {
+                        items = [];
+                    }
+                } else if (trimmed) {
+                    items = trimmed.split(',');
+                }
+            } else if (value && typeof value === 'object') {
+                items = Object.values(value);
+            }
+
+            return [...new Set(
+                items
+                    .map(v => String(v || '').trim())
+                    .filter(v => /^\d{4}-\d{2}-\d{2}$/.test(v))
+            )].sort();
+        }
+
+        function getBookingCalendarDates(booking) {
+            const startDateObj = new Date(booking.originalStartDate || booking.startTime);
+            const endDateObj = new Date(booking.originalEndDate || booking.endTime);
+            const dateSet = new Set();
+
+            if (!isNaN(startDateObj.getTime()) && !isNaN(endDateObj.getTime())) {
+                const startDateStr = formatDateForInput(startDateObj);
+                const endDateStr = formatDateForInput(endDateObj);
+                getMultiDayDates(startDateStr, endDateStr).forEach(d => dateSet.add(d));
+            }
+
+            normalizeMultiDayDates(booking.multiDayDates).forEach(d => dateSet.add(d));
+
+            return [...dateSet].sort();
+        }
+
         // ========== CALENDAR FUNCTIONS ==========
         async function loadMonthBookings(year, month) {
             try {
@@ -3651,30 +3698,28 @@
                     result.data.bookings.forEach(booking => {
                         const startDateObj = new Date(booking.startTime);
                         const endDateObj = new Date(booking.endTime);
+                        const calendarDates = getBookingCalendarDates(booking);
+                        const isCrossDay = parseBooleanFlag(booking.isMultiDay) || calendarDates.length > 1;
 
-                        let currentDate = new Date(startDateObj);
-                        while (currentDate <= endDateObj) {
-                            const dateStr = formatDateForInput(currentDate);
-
+                        calendarDates.forEach(dateStr => {
                             if (!state.dateBookings[dateStr]) {
                                 state.dateBookings[dateStr] = [];
                             }
 
-                            const isMultiDay = formatDateForInput(startDateObj) !== formatDateForInput(endDateObj);
-
                             state.dateBookings[dateStr].push({
                                 ...booking,
-                                isPartOfMultiDay: isMultiDay,
+                                isPartOfMultiDay: isCrossDay,
+                                bookingCalendarDates: calendarDates,
                                 originalStartDate: startDateObj,
                                 originalEndDate: endDateObj
                             });
-
-                            currentDate.setDate(currentDate.getDate() + 1);
-                            currentDate.setHours(0, 0, 0, 0);
-                        }
+                        });
                     });
 
                     renderCalendar();
+                    if (state.rooms.length > 0) {
+                        renderRooms();
+                    }
                 }
             } catch (error) {
                 console.error('Error loading month bookings:', error);
@@ -3692,7 +3737,7 @@
             const footer = document.getElementById('booking-modal-footer');
             const titleEl = document.querySelector('#booking-modal .modal-title');
 
-            const dateObj = new Date(dateStr);
+            const dateObj = new Date(`${dateStr}T00:00:00`);
             const dateThai = dateObj.toLocaleDateString('th-TH', {
                 day: 'numeric',
                 month: 'long',
@@ -3762,20 +3807,16 @@
             const todayStr = formatDateForInput(now);
             const startDateStr = formatDateForInput(startTime);
             const endDateStr = formatDateForInput(endTime);
+            const multiDayDates = normalizeMultiDayDates(booking.multiDayDates);
 
-            const isMultiDay = Boolean(
-                booking.isMultiDay ||
-                booking.isPartOfMultiDay ||
-                (Array.isArray(booking.multiDayDates) && booking.multiDayDates.length > 1) ||
-                startDateStr !== endDateStr
-            );
+            // Daily multi-day bookings repeat the same [start, end) window across multiple dates,
+            // while continuous cross-day bookings without isMultiDay remain active from startTime to endTime.
+            const isDailyMultiDay = parseBooleanFlag(booking.isMultiDay) || multiDayDates.length > 1;
 
-            if (isMultiDay) {
-                if (Array.isArray(booking.multiDayDates) && booking.multiDayDates.length > 0) {
-                    if (!booking.multiDayDates.includes(todayStr)) return false;
-                } else if (todayStr < startDateStr || todayStr > endDateStr) {
-                    return false;
-                }
+            if (isDailyMultiDay) {
+                const inRange = Boolean(startDateStr && endDateStr && todayStr >= startDateStr && todayStr <= endDateStr);
+                const isTodayIncluded = multiDayDates.length > 0 ? (multiDayDates.includes(todayStr) || inRange) : inRange;
+                if (!isTodayIncluded) return false;
 
                 const nowSeconds = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
                 const startSeconds = startTime.getHours() * 3600 + startTime.getMinutes() * 60 + startTime.getSeconds();
@@ -3891,7 +3932,7 @@
                     return `ID: ${b.bookingId || '–'} (${b.status})${liveSuffix}`;
                 });
                 titleAttr = `title="${tooltipLines.join(' | ')}"`;
-                const safeJson = JSON.stringify(bookings).replace(/"/g, '&quot;');
+                const safeJson = JSON.stringify(bookings).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
                 dataAttr = `data-bookings='${safeJson}'`;
                 clickHandler = `showBookingDetails('${dateStr}')`;
             }
@@ -3918,10 +3959,15 @@
             const multiDayBookings = bookings.filter(b => b.isPartOfMultiDay);
             if (multiDayBookings.length === 0) return null;
 
-            // Use the first multi-day booking — determine segment using original date range directly
-            const b = multiDayBookings[0];
-            const startStr = formatDateForInput(new Date(b.originalStartDate || b.startTime));
-            const endStr = formatDateForInput(new Date(b.originalEndDate || b.endTime));
+            // Prioritize active bookings so cancelled entries do not mask confirmed/pending bars
+            const b = multiDayBookings.find(item => item.status === 'confirmed')
+                || multiDayBookings.find(item => item.status === 'pending')
+                || multiDayBookings[0];
+            const dates = Array.isArray(b.bookingCalendarDates) && b.bookingCalendarDates.length > 0
+                ? b.bookingCalendarDates
+                : getBookingCalendarDates(b);
+            const startStr = dates[0] || formatDateForInput(new Date(b.originalStartDate || b.startTime));
+            const endStr = dates[dates.length - 1] || formatDateForInput(new Date(b.originalEndDate || b.endTime));
 
             const isStart = dateStr === startStr;
             const isEnd = dateStr === endStr;
@@ -4024,14 +4070,14 @@
         };
 
         window.selectDate = async function (dateStr) {
-            state.selectedDate = new Date(dateStr);
+            state.selectedDate = new Date(`${dateStr}T00:00:00`);
 
             document.querySelectorAll('.calendar-day').forEach(day => {
                 day.classList.remove('selected');
             });
 
             const selectedDayElement = Array.from(document.querySelectorAll('.calendar-day')).find(el => {
-                return el.textContent.trim() === new Date(dateStr).getDate().toString() &&
+                return el.textContent.trim() === state.selectedDate.getDate().toString() &&
                     !el.classList.contains('other-month');
             });
 
@@ -4047,7 +4093,7 @@
 
             if (result.success && result.data.bookings.length > 0) {
                 const bookings = result.data.bookings;
-                const dateObj = new Date(dateStr);
+                const dateObj = new Date(`${dateStr}T00:00:00`);
                 const dateThai = dateObj.toLocaleDateString('th-TH', {
                     weekday: 'long',
                     day: 'numeric',
@@ -4066,12 +4112,8 @@
 
                     const startDate = new Date(b.startTime);
                     const endDate = new Date(b.endTime);
-
-                    let isMultiDay = b.isMultiDay;
-                    if (isMultiDay === undefined) {
-                        isMultiDay = !isNaN(startDate.getTime()) && !isNaN(endDate.getTime()) &&
-                            formatDateForInput(startDate) !== formatDateForInput(endDate);
-                    }
+                    const calendarDates = getBookingCalendarDates(b);
+                    const isCrossDayDisplay = parseBooleanFlag(b.isMultiDay) || calendarDates.length > 1;
 
                     let statusClass = '';
                     if (b.status === 'confirmed') statusClass = 'confirmed';
@@ -4083,8 +4125,8 @@
                     return {
                         ...b,
                         approvedByName,
-                        isMultiDay,
-                        multiDayInfo: isMultiDay && !isNaN(startDate.getTime()) && !isNaN(endDate.getTime()) ?
+                        isCrossDayDisplay,
+                        multiDayInfo: isCrossDayDisplay && !isNaN(startDate.getTime()) && !isNaN(endDate.getTime()) ?
                             `${formatDateShort(b.startTime)} - ${formatDateShort(b.endTime)}` : null,
                         statusClass
                     };
@@ -4098,7 +4140,7 @@
                         <div class="date-booking-item ${b.statusClass}" onclick="showBookingDetail('${b.bookingId}')">
                             <div class="date-booking-time">
                                 <i class="far fa-clock mr-1"></i> ${formatTime(b.startTime)} - ${formatTime(b.endTime)}
-                                ${b.isMultiDay ? '<span class="ml-2 text-yellow-500">📅 ข้ามวัน</span>' : ''}
+                                ${b.isCrossDayDisplay ? '<span class="ml-2 text-yellow-500">📅 ข้ามวัน</span>' : ''}
                                 ${isInUseNow ? '<span class="live-usage-badge ml-2"><span class="live-usage-dot"></span>กำลังใช้งานอยู่</span>' : ''}
                             </div>
                             <div class="date-booking-title">${b.title}</div>
@@ -4111,7 +4153,7 @@
 
                 $.selectedDateBookings.classList.remove('hidden');
             } else {
-                const dateObj = new Date(dateStr);
+                const dateObj = new Date(`${dateStr}T00:00:00`);
                 const dateThai = dateObj.toLocaleDateString('th-TH', {
                     weekday: 'long',
                     day: 'numeric',
@@ -4449,7 +4491,17 @@
                 return;
             }
 
+            const now = new Date();
+            const todayStr = formatDateForInput(now);
+            const activeRoomIds = new Set(
+                (state.dateBookings[todayStr] || [])
+                    .filter(b => isBookingInUseNow(b, now))
+                    .map(b => b.roomId)
+                    .filter(Boolean)
+            );
+
             $.roomsList.innerHTML = filtered.map(r => {
+                const isRoomInUse = activeRoomIds.has(r.roomId);
                 const imageHtml = r.imageUrl ?
                     `<img src="${r.imageUrl}" class="w-full h-full object-cover" loading="lazy" onerror="this.style.display='none'; this.parentElement.innerHTML='<i class=\\'fas fa-door-open text-4xl text-[#06c755]\\'></i>';">` :
                     `<i class="fas fa-door-open text-4xl text-[#06c755]"></i>`;
@@ -4467,7 +4519,9 @@
                         <p class="text-sm text-gray-400 mb-2"><i class="fas fa-map-marker-alt mr-1"></i> ${r.location || 'ไม่มีข้อมูล'}</p>
                         <p class="text-xs text-gray-500 line-clamp-2 mb-3">${r.description || ''}</p>
                         <div class="flex justify-between items-center">
-                            <span class="badge badge-available">ว่าง</span>
+                            ${isRoomInUse
+                                ? '<span class="live-usage-badge"><span class="live-usage-dot"></span>กำลังใช้งานอยู่</span>'
+                                : '<span class="badge badge-available">ว่าง</span>'}
                             <button class="text-[#06c755] text-sm" onclick="showBookingModal('${r.roomId}'); event.stopPropagation();">
                                 <i class="fas fa-calendar-plus mr-1"></i>จอง
                             </button>
@@ -4611,12 +4665,16 @@
                         'rejected': 'ปฏิเสธ',
                         'auto_cancelled': 'ระบบยกเลิก'
                     }[b.status] || b.status;
+                    const isInUseNow = isBookingInUseNow(b, today);
 
                     return `
-                                        <div class="bg-[#111317] p-2 rounded-lg text-sm">
-                                            <div class="flex justify-between">
+                                        <div class="bg-[#111317] p-2 rounded-lg text-sm ${isInUseNow ? 'border border-red-500/50' : ''}">
+                                            <div class="flex justify-between items-center gap-2">
                                                 <span class="font-semibold">${formatTime(b.startTime)} - ${formatTime(b.endTime)}</span>
-                                                <span class="${statusColor}">${statusText}</span>
+                                                <div class="flex items-center gap-2 flex-wrap justify-end">
+                                                    ${isInUseNow ? '<span class="live-usage-badge"><span class="live-usage-dot"></span>กำลังใช้งานอยู่</span>' : ''}
+                                                    <span class="${statusColor}">${statusText}</span>
+                                                </div>
                                             </div>
                                             <p class="text-xs text-gray-400">${b.title}</p>
                                             ${approvedByName ? `<p class="text-xs text-green-500 mt-1">✅ อนุมัติโดย: ${approvedByName}</p>` : ''}
@@ -5405,14 +5463,16 @@
 
                 const now = new Date();
                 const endTime = new Date(b.endTime);
-                const isPastBooking = endTime < now;
+                const isInUseNow = isBookingInUseNow(b, now);
+                const isPastBooking = !isInUseNow && endTime < now;
 
                 return `
-                <div class="bg-[#1a1d24] p-4 rounded-xl border border-[#2a2e36] cursor-pointer" onclick="showBookingDetail('${b.bookingId}')">
-                    <div class="flex justify-between items-start mb-2">
+                <div class="bg-[#1a1d24] p-4 rounded-xl border ${isInUseNow ? 'border-red-500/60' : 'border-[#2a2e36]'} cursor-pointer" onclick="showBookingDetail('${b.bookingId}')">
+                    <div class="flex justify-between items-start mb-2 gap-2">
                         <h3 class="font-semibold">${b.title}</h3>
-                        <div class="flex flex-col items-end">
+                        <div class="flex flex-col items-end gap-1 flex-shrink-0">
                             <span class="badge ${statusClass}">${statusText}</span>
+                            ${isInUseNow ? '<span class="live-usage-badge"><span class="live-usage-dot"></span>กำลังใช้งานอยู่</span>' : ''}
                             ${isPastBooking && b.status === 'confirmed' ? '<span class="text-xs text-gray-500 mt-1">(เลยเวลาแล้ว)</span>' : ''}
                         </div>
                     </div>
@@ -6504,6 +6564,9 @@
             const currentSignature = getCalendarLiveSignature(new Date());
             if (currentSignature !== lastCalendarLiveSignature) {
                 renderCalendar();
+                if (state.rooms.length > 0) {
+                    renderRooms();
+                }
             }
         }, 30000);
 
